@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>CBT Exam Browser</title>
+  <style>
+    :root {
+      --bg: #f8f9fa;
+      --text: #212529;
+      --primary: #0d6efd;
+      --danger: #dc3545;
+      --success: #198754;
+      --font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    body {
+      font-family: var(--font-family);
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+      box-sizing: border-box;
+      -webkit-user-select: none; /* Safari */
+      -moz-user-select: none; /* Firefox */
+      -ms-user-select: none; /* IE10+/Edge */
+      user-select: none; /* Standard */
+    }
+    .container {
+      width: 100%;
+      max-width: 800px;
+      padding: 20px;
+      box-sizing: border-box;
+    }
+    .hidden {
+      display: none !important;
+    }
+    button {
+      background: var(--primary);
+      color: white;
+      border: none;
+      padding: 12px 20px;
+      font-size: 16px;
+      border-radius: 4px;
+      cursor: pointer;
+      margin: 10px 0;
+      width: 100%;
+      max-width: 300px;
+    }
+    button:hover { background: #0b5ed7; }
+    button.danger { background: var(--danger); }
+    button.danger:hover { background: #c82333; }
+
+    input, textarea {
+      width: 100%;
+      padding: 12px;
+      margin: 8px 0;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+      box-sizing: border-box;
+      font-size: 16px;
+    }
+
+    /* Video feed pinned */
+    #proctor-video {
+      position: fixed;
+      top: 10px;
+      right: 10px;
+      width: 120px;
+      height: 90px;
+      background: black;
+      border: 2px solid var(--danger);
+      border-radius: 4px;
+      z-index: 1000;
+    }
+
+    #timer-display {
+      font-size: 24px;
+      font-weight: bold;
+      color: var(--danger);
+      text-align: center;
+      margin-bottom: 20px;
+    }
+
+    .question-card {
+      background: white;
+      padding: 15px;
+      border-radius: 8px;
+      margin-bottom: 15px;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    }
+
+    .option-label {
+      display: block;
+      padding: 10px;
+      margin: 5px 0;
+      background: #eee;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    .option-label:hover {
+      background: #e2e2e2;
+    }
+    .option-label input {
+      width: auto;
+      margin-right: 10px;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="login-screen" class="container">
+    <h2>CBT Mobile Exam Browser</h2>
+    <p>Please sign in to continue.</p>
+    <button id="btn-login">Sign in with Google</button>
+  </div>
+
+  <div id="teacher-portal" class="container hidden">
+    <h2>Teacher Portal</h2>
+    <button id="btn-teacher-logout" class="danger">Logout</button>
+
+    <h3>Exam Configuration</h3>
+    <label>Time Limit (minutes):</label>
+    <input type="number" id="time-limit" value="30" min="1">
+
+    <h3>Add Question</h3>
+    <textarea id="q-stem" rows="3" placeholder="Question stem"></textarea>
+    <input type="text" id="q-opt-a" placeholder="Option A">
+    <input type="text" id="q-opt-b" placeholder="Option B">
+    <input type="text" id="q-opt-c" placeholder="Option C">
+    <input type="text" id="q-opt-d" placeholder="Option D">
+    <label>Correct Answer:</label>
+    <select id="q-correct">
+      <option value="A">A</option>
+      <option value="B">B</option>
+      <option value="C">C</option>
+      <option value="D">D</option>
+    </select>
+    <button id="btn-add-question">Add Question</button>
+
+    <h3>Questions Staged</h3>
+    <div id="staged-questions"></div>
+    <button id="btn-publish" style="background: var(--success)">Publish Live</button>
+  </div>
+
+  <div id="student-portal" class="container hidden">
+    <video id="proctor-video" autoplay muted playsinline></video>
+    <div id="timer-display">--:--</div>
+    <div id="student-questions"></div>
+    <button id="btn-submit-exam" class="danger">Submit Exam</button>
+  </div>
+
+  <div id="results-screen" class="container hidden">
+    <h2>Exam Submitted Successfully</h2>
+    <p>Your answers have been securely synchronized.</p>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.9.0/firebase-app.js";
+    import {
+      getAuth,
+      GoogleAuthProvider,
+      signInWithPopup,
+      signOut,
+      onAuthStateChanged
+    } from "https://www.gstatic.com/firebasejs/10.9.0/firebase-auth.js";
+    import {
+      getFirestore,
+      doc,
+      getDoc,
+      setDoc,
+      collection,
+      addDoc,
+      getDocs,
+      serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/10.9.0/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyAb0cfen8LgvDHv1CBzrLbKd06QxnxX4Ac",
+      authDomain: "cbt-exam-browser.firebaseapp.com",
+      projectId: "cbt-exam-browser",
+      storageBucket: "cbt-exam-browser.firebasestorage.app",
+      messagingSenderId: "210322506008",
+      appId: "1:210322506008:web:4e47343a9e854a2a945e6d"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    const loginScreen = document.getElementById('login-screen');
+    const teacherPortal = document.getElementById('teacher-portal');
+    const studentPortal = document.getElementById('student-portal');
+    const resultsScreen = document.getElementById('results-screen');
+
+    function showScreen(screen) {
+      [loginScreen, teacherPortal, studentPortal, resultsScreen].forEach(s => s.classList.add('hidden'));
+      screen.classList.remove('hidden');
+    }
+
+    onAuthStateChanged(auth, async (user) => {
+      if (user) {
+        // check role
+        try {
+          const userDoc = await getDoc(doc(db, 'users', user.uid));
+          if (userDoc.exists() && userDoc.data().role === 'teacher') {
+            showScreen(teacherPortal);
+            initTeacherPortal();
+          } else {
+            showScreen(studentPortal);
+            initStudentPortal(user);
+          }
+        } catch (error) {
+          console.error("Error fetching user role", error);
+          alert("Error checking user role. Please try again.");
+          signOut(auth);
+        }
+      } else {
+        showScreen(loginScreen);
+      }
+    });
+
+    document.getElementById('btn-login').addEventListener('click', () => {
+      const provider = new GoogleAuthProvider();
+      signInWithPopup(auth, provider).catch(err => console.error(err));
+    });
+
+    document.getElementById('btn-teacher-logout').addEventListener('click', () => {
+      signOut(auth);
+    });
+
+    // Stubs for next steps
+    let stagedQuestions = [];
+
+    function initTeacherPortal() {
+      const btnAdd = document.getElementById('btn-add-question');
+      const btnPublish = document.getElementById('btn-publish');
+      const stagedDiv = document.getElementById('staged-questions');
+
+      btnAdd.onclick = () => {
+        const stem = document.getElementById('q-stem').value;
+        const optA = document.getElementById('q-opt-a').value;
+        const optB = document.getElementById('q-opt-b').value;
+        const optC = document.getElementById('q-opt-c').value;
+        const optD = document.getElementById('q-opt-d').value;
+        const correct = document.getElementById('q-correct').value;
+
+        if (!stem || !optA || !optB || !optC || !optD) {
+          alert('Please fill all question fields.');
+          return;
+        }
+
+        const q = { stem, options: { A: optA, B: optB, C: optC, D: optD }, correct };
+        stagedQuestions.push(q);
+
+        // Clear fields
+        document.getElementById('q-stem').value = '';
+        document.getElementById('q-opt-a').value = '';
+        document.getElementById('q-opt-b').value = '';
+        document.getElementById('q-opt-c').value = '';
+        document.getElementById('q-opt-d').value = '';
+
+        renderStaged();
+      };
+
+      function renderStaged() {
+        stagedDiv.innerHTML = stagedQuestions.map((q, i) => `
+          <div style="border-bottom: 1px solid #ccc; padding: 10px 0;">
+            <strong>Q${i+1}:</strong> ${q.stem} <br>
+            <small>Correct: ${q.correct}</small>
+          </div>
+        `).join('');
+      }
+
+      btnPublish.onclick = async () => {
+        if (stagedQuestions.length === 0) {
+          alert('No questions to publish.');
+          return;
+        }
+
+        const timeLimit = parseInt(document.getElementById('time-limit').value, 10);
+        if (isNaN(timeLimit) || timeLimit < 1) {
+          alert('Invalid time limit.');
+          return;
+        }
+
+        btnPublish.disabled = true;
+        btnPublish.innerText = "Publishing...";
+
+        try {
+          // Clear existing questions? Not implemented for simplicity, assuming fresh DB or append.
+          // Save exam config
+          await setDoc(doc(db, 'exam_config', 'global'), { timeLimitMinutes: timeLimit, updatedAt: serverTimestamp() });
+
+          // Save questions and answers
+          for (const q of stagedQuestions) {
+            const qRef = await addDoc(collection(db, 'questions'), {
+              stem: q.stem,
+              options: q.options
+            });
+            await setDoc(doc(db, 'answers', qRef.id), { correct: q.correct });
+          }
+
+          alert('Exam published successfully!');
+          stagedQuestions = [];
+          renderStaged();
+        } catch (e) {
+          console.error("Error publishing exam", e);
+          alert('Failed to publish. Check console.');
+        } finally {
+          btnPublish.disabled = false;
+          btnPublish.innerText = "Publish Live";
+        }
+      };
+    }
+
+    let mediaStream = null;
+    let timerInterval = null;
+    let examTimeRemaining = 0;
+    let loadedQuestions = [];
+    let studentSelections = {};
+    let cheatingEvents = [];
+    let isSubmitting = false;
+
+    async function initStudentPortal(user) {
+      // 1. Request Camera/Microphone
+      try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        document.getElementById('proctor-video').srcObject = mediaStream;
+      } catch (err) {
+        alert("Camera and microphone access are required for proctoring. Please grant permissions and reload.");
+        console.error("Media access denied:", err);
+        return; // Halt if no permissions
+      }
+
+      // 2. Setup Anti-Cheat
+      setupAntiCheat();
+
+      // 3. Load Config & Questions
+      try {
+        const configDoc = await getDoc(doc(db, 'exam_config', 'global'));
+        let timeLimitMins = 30; // default
+        if (configDoc.exists()) {
+          timeLimitMins = configDoc.data().timeLimitMinutes || 30;
+        }
+        examTimeRemaining = timeLimitMins * 60;
+
+        const qSnap = await getDocs(collection(db, 'questions'));
+        qSnap.forEach(doc => {
+          loadedQuestions.push({ id: doc.id, ...doc.data() });
+        });
+
+        renderStudentQuestions();
+        startTimer(user.uid);
+      } catch (err) {
+        console.error("Error loading exam data:", err);
+        alert("Failed to load exam data. Please contact your instructor.");
+      }
+
+      document.getElementById('btn-submit-exam').onclick = () => submitExam(user.uid);
+    }
+
+    function setupAntiCheat() {
+      // Prevent context menu
+      document.addEventListener('contextmenu', e => e.preventDefault());
+
+      // Prevent copy/paste
+      document.addEventListener('copy', e => e.preventDefault());
+      document.addEventListener('paste', e => e.preventDefault());
+
+      // Track tab visibility
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          cheatingEvents.push({ type: 'visibility_hidden', time: new Date().toISOString() });
+          console.warn("Tab hidden detected!");
+        }
+      });
+
+      // Track window blur
+      window.addEventListener('blur', () => {
+        cheatingEvents.push({ type: 'window_blur', time: new Date().toISOString() });
+        console.warn("Window blur detected!");
+      });
+
+      // Basic keyboard interception
+      document.addEventListener('keydown', (e) => {
+        // Prevent F12, Ctrl+Shift+I, PrintScreen (PrintScreen is hard to catch reliably via keydown, but we try)
+        if (e.key === 'F12' || (e.ctrlKey && e.shiftKey && e.key === 'I') || e.key === 'PrintScreen') {
+          e.preventDefault();
+          cheatingEvents.push({ type: 'disallowed_key', key: e.key, time: new Date().toISOString() });
+        }
+      });
+    }
+
+    function renderStudentQuestions() {
+      const container = document.getElementById('student-questions');
+      container.innerHTML = loadedQuestions.map((q, i) => `
+        <div class="question-card" data-qid="${q.id}">
+          <p><strong>${i+1}. ${q.stem}</strong></p>
+          ${Object.keys(q.options).map(optKey => `
+            <label class="option-label">
+              <input type="radio" name="q-${q.id}" value="${optKey}" onchange="selectAnswer('${q.id}', '${optKey}')">
+              ${optKey}) ${q.options[optKey]}
+            </label>
+          `).join('')}
+        </div>
+      `).join('');
+    }
+
+    window.selectAnswer = (qid, answer) => {
+      studentSelections[qid] = answer;
+    };
+
+    function startTimer(uid) {
+      const display = document.getElementById('timer-display');
+
+      const updateDisplay = () => {
+        const m = Math.floor(examTimeRemaining / 60).toString().padStart(2, '0');
+        const s = (examTimeRemaining % 60).toString().padStart(2, '0');
+        display.innerText = `${m}:${s}`;
+      };
+
+      updateDisplay();
+
+      timerInterval = setInterval(() => {
+        examTimeRemaining--;
+        updateDisplay();
+
+        if (examTimeRemaining <= 0) {
+          clearInterval(timerInterval);
+          submitExam(uid, true);
+        }
+      }, 1000);
+    }
+
+    async function submitExam(uid, auto = false) {
+      if (isSubmitting) return;
+
+      if (!auto) {
+        if (!confirm("Are you sure you want to submit your exam?")) return;
+      }
+
+      isSubmitting = true;
+      clearInterval(timerInterval);
+
+      document.getElementById('btn-submit-exam').disabled = true;
+      document.getElementById('btn-submit-exam').innerText = "Submitting...";
+
+      try {
+        await addDoc(collection(db, 'submissions'), {
+          uid: uid,
+          answers: studentSelections,
+          cheatingEvents: cheatingEvents,
+          submittedAt: serverTimestamp(),
+          autoSubmitted: auto
+        });
+
+        // Stop media stream
+        if (mediaStream) {
+          mediaStream.getTracks().forEach(track => track.stop());
+        }
+
+        showScreen(resultsScreen);
+      } catch (err) {
+        console.error("Error submitting exam:", err);
+        alert("Failed to submit exam. Please do not close this window and contact your instructor.");
+        isSubmitting = false;
+        document.getElementById('btn-submit-exam').disabled = false;
+        document.getElementById('btn-submit-exam').innerText = "Submit Exam";
+      }
+    }
+  </script>
+</body>
+</html>

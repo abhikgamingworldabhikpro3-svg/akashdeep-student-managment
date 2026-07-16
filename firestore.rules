@@ -1,0 +1,35 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isTeacher() {
+      return request.auth != null &&
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'teacher';
+    }
+
+    match /users/{userId} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow write: if false;
+    }
+
+    match /questions/{questionId} {
+      allow read: if request.auth != null;
+      allow write: if isTeacher();
+    }
+
+    match /answers/{answerId} {
+      allow read, write: if isTeacher();
+    }
+
+    match /exam_config/{configId} {
+      allow read: if request.auth != null;
+      allow write: if isTeacher();
+    }
+
+    match /submissions/{submissionId} {
+      allow create: if request.auth != null;
+      allow read, update, delete: if isTeacher();
+    }
+  }
+}
